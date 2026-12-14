@@ -106,7 +106,16 @@ st.markdown("""
 FIREBASE_URL = "https://stm32-based-industrial-motor-default-rtdb.firebaseio.com/motor_monitor/live.json"
 
 # Session State for Telemetry History
-LOG_COLUMNS = ["Timestamp", "Voltage_V", "Current_A", "Temperature_C", "Vibration", "Cooling_Fan", "Status"]
+LOG_COLUMNS = [
+    "Timestamp",
+    "Voltage_V",
+    "Current_A",
+    "Temperature_C",
+    "Vibration",
+    "Vibration_State",
+    "Cooling_Fan",
+    "Status"
+]
 if "history" not in st.session_state:
     st.session_state.history = pd.DataFrame(columns=LOG_COLUMNS)
 
@@ -132,7 +141,10 @@ data, connected = get_live_data()
 voltage = float(data.get("voltage", 0.0))
 current = float(data.get("current", 0.0))
 temperature = float(data.get("temperature", 0.0))
-vibration = str(data.get("vibration", "NORMAL")).upper()
+raw_vib = str(data.get("vibration", "NORMAL")).upper()
+is_vib_high = raw_vib in ["HIGH", "DETECTED", "1", "TRUE", "ABNORMAL"]
+vibration_label = "HIGH" if is_vib_high else "NORMAL"
+vibration_num = 1 if is_vib_high else 0
 fan_status = str(data.get("fan", "OFF")).upper()
 motor_status = str(data.get("status", "NORMAL")).upper()
 
@@ -181,7 +193,7 @@ if current > 4.0:
     health -= 30
 if temperature > 45.0:
     health -= 25
-if vibration in ["HIGH", "DETECTED", "1", "TRUE"]:
+if is_vib_high:
     health -= 25
 health = max(0, health)
 
@@ -211,8 +223,8 @@ with c2:
 with c3:
     st.markdown(f'<div class="metric-card"><div class="metric-label">Temperature</div><div class="metric-value">{temperature:.1f} °C</div><div class="metric-sub">Fan Trip: 45°C</div></div>', unsafe_allow_html=True)
 with c4:
-    vib_color = "#C62828" if vibration in ["HIGH", "DETECTED", "1", "TRUE"] else "#2E7D32"
-    st.markdown(f'<div class="metric-card"><div class="metric-label">Vibration</div><div class="metric-value" style="color:{vib_color}; font-size:21px;">{vibration}</div><div class="metric-sub">SW-420 Digital</div></div>', unsafe_allow_html=True)
+    vib_color = "#C62828" if is_vib_high else "#2E7D32"
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Vibration</div><div class="metric-value" style="color:{vib_color}; font-size:21px;">{vibration_label}</div><div class="metric-sub">SW-420 Digital</div></div>', unsafe_allow_html=True)
 with c5:
     fan_color = "#0277BD" if fan_status == "ON" else "#607D8B"
     st.markdown(f'<div class="metric-card"><div class="metric-label">Cooling Fan</div><div class="metric-value" style="color:{fan_color}; font-size:21px;">{fan_status}</div><div class="metric-sub">Relay PB1</div></div>', unsafe_allow_html=True)
@@ -266,13 +278,14 @@ if connected:
         "Voltage_V": round(voltage, 2),
         "Current_A": round(current, 2),
         "Temperature_C": round(temperature, 2),
-        "Vibration": vibration,
+        "Vibration": vibration_label,
+        "Vibration_State": vibration_num,
         "Cooling_Fan": fan_status,
         "Status": motor_status
     }])
     st.session_state.history = pd.concat([st.session_state.history, new_row], ignore_index=True).tail(500)
 
-# 3 Separate Trend Charts
+# 4 Separate Trend Charts (2x2 Grid)
 st.markdown('<div class="section-heading">Telemetry Trend Log</div>', unsafe_allow_html=True)
 if len(st.session_state.history) > 1:
     df_plot = st.session_state.history.tail(max_points).copy()
@@ -298,19 +311,47 @@ if len(st.session_state.history) > 1:
         )
         return fig
 
-    t1, t2, t3 = st.columns(3)
-    with t1:
+    row1_c1, row1_c2 = st.columns(2)
+    with row1_c1:
         st.plotly_chart(make_line_chart(df_plot["ShortTime"], df_plot["Voltage_V"], "AC Voltage Trend", "Volts (V)", "#0277BD"), use_container_width=True)
-    with t2:
+    with row1_c2:
         st.plotly_chart(make_line_chart(df_plot["ShortTime"], df_plot["Current_A"], "Motor Current Trend", "Current (A)", "#00838F"), use_container_width=True)
-    with t3:
+
+    row2_c1, row2_c2 = st.columns(2)
+    with row2_c1:
         st.plotly_chart(make_line_chart(df_plot["ShortTime"], df_plot["Temperature_C"], "Winding Temperature Trend", "Temp (°C)", "#D84315"), use_container_width=True)
+    with row2_c2:
+        fig_vib = go.Figure()
+        fig_vib.add_trace(go.Scatter(
+            x=df_plot["ShortTime"],
+            y=df_plot["Vibration_State"],
+            mode="lines+markers",
+            line=dict(color="#6A1B9A", width=2.5, shape="hv"),
+            marker=dict(size=7)
+        ))
+        fig_vib.update_layout(
+            title=dict(text="Vibration Status Trend (SW-420)", font=dict(size=14, color="#0F2942")),
+            yaxis=dict(
+                title="State",
+                tickmode="array",
+                tickvals=[0, 1],
+                ticktext=["0 (NORMAL)", "1 (HIGH)"],
+                range=[-0.2, 1.3]
+            ),
+            height=240,
+            margin=dict(l=20, r=20, t=38, b=20),
+            paper_bgcolor="#FFFFFF",
+            plot_bgcolor="#F7FBFF",
+            font=dict(color="#0F2942")
+        )
+        st.plotly_chart(fig_vib, use_container_width=True)
 
     # Recent Telemetry Data Log & Export Section
     st.markdown('<div class="section-heading">Recorded Telemetry Log</div>', unsafe_allow_html=True)
     col_tbl, col_btn = st.columns([4, 1])
     with col_tbl:
-        st.dataframe(st.session_state.history.tail(10).iloc[::-1], use_container_width=True, hide_index=True)
+        display_cols = ["Timestamp", "Voltage_V", "Current_A", "Temperature_C", "Vibration", "Cooling_Fan", "Status"]
+        st.dataframe(st.session_state.history[display_cols].tail(10).iloc[::-1], use_container_width=True, hide_index=True)
     with col_btn:
         csv_main = st.session_state.history.to_csv(index=False).encode("utf-8")
         st.download_button(
