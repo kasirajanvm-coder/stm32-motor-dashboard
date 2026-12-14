@@ -9,7 +9,7 @@ from streamlit_autorefresh import st_autorefresh
 # Page Setup
 st.set_page_config(
     page_title="STM32 Industrial Motor AI Monitor",
-    page_icon="⚡",
+    page_icon="",
     layout="wide"
 )
 
