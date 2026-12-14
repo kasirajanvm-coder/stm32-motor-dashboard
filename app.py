@@ -4,6 +4,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+# Indian Standard Time (IST)
+IST = ZoneInfo("Asia/Kolkata")
 
 # Page Configuration
 st.set_page_config(
@@ -161,7 +165,7 @@ with st.sidebar:
     st.markdown("### Data Export")
     if not st.session_state.history.empty:
         csv_bytes = st.session_state.history.to_csv(index=False).encode("utf-8")
-        file_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        file_stamp = datetime.now(IST).strftime("%Y%m%d_%H%M%S")
         st.download_button(
             label="Download Telemetry CSV",
             data=csv_bytes,
@@ -181,7 +185,7 @@ with st.sidebar:
 st.markdown("""
 <div class="header-box">
     <div class="header-title">STM32 Industrial AC Motor Predictive Maintenance</div>
-    <div class="header-sub">Condition Monitoring &amp; Fault Diagnosis System | Refresh Interval: """ + str(refresh_rate) + """s</div>
+    <div class="header-sub">Condition Monitoring &amp; Fault Diagnosis System | Refresh Interval: """ + str(refresh_rate) + """s (IST)</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -270,9 +274,9 @@ with g2:
 with g3:
     st.plotly_chart(make_gauge(temperature, "Winding Temperature", "°C", 0, 100, 45, 65), use_container_width=True)
 
-# Append History if Connected
+# Append History if Connected (Using IST Timezone)
 if connected:
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     new_row = pd.DataFrame([{
         "Timestamp": now_str,
         "Voltage_V": round(voltage, 2),
@@ -357,7 +361,7 @@ if len(st.session_state.history) > 1:
         st.download_button(
             label="Export CSV File",
             data=csv_main,
-            file_name=f"stm32_motor_telemetry_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            file_name=f"stm32_motor_telemetry_{datetime.now(IST).strftime('%Y%m%d_%H%M%S')}.csv",
             mime="text/csv",
             use_container_width=True
         )
