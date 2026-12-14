@@ -1,278 +1,278 @@
 import streamlit as st
 import requests
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
+import time
 from datetime import datetime
-from streamlit_autorefresh import st_autorefresh
 
-# Page Setup
+# Page Configuration
 st.set_page_config(
-    page_title="STM32 Industrial Motor AI Monitor",
-    page_icon="",
-    layout="wide"
+    page_title="STM32 Industrial Motor Monitor",
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# Custom Light Blue Theme CSS
+# Clean Industrial Light Blue CSS
 st.markdown("""
 <style>
     .stApp {
-        background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 50%, #dbeafe 100%);
-        color: #0f172a;
+        background-color: #F0F7FF;
+        color: #0F2942;
+        font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     }
     section[data-testid="stSidebar"] {
-        background-color: #e0f2fe;
-        border-right: 1px solid #bae6fd;
-    }
-    h1, h2, h3, .stSubheader {
-        color: #0c4a6e !important;
+        background-color: #E1EFFC;
+        border-right: 1px solid #C2DCF5;
     }
     .header-box {
-        background: linear-gradient(90deg, #0284c7 0%, #0369a1 100%);
-        padding: 20px 25px;
-        border-radius: 14px;
-        border-left: 6px solid #38bdf8;
-        box-shadow: 0 4px 15px rgba(2, 132, 199, 0.25);
-        margin-bottom: 20px;
+        background: linear-gradient(135deg, #0277BD 0%, #01579B 100%);
+        padding: 20px 26px;
+        border-radius: 10px;
+        color: #FFFFFF;
+        margin-bottom: 18px;
+        box-shadow: 0 3px 10px rgba(2, 119, 189, 0.14);
     }
     .header-title {
-        font-size: 28px;
-        font-weight: 800;
-        color: #ffffff;
+        font-size: 24px;
+        font-weight: 700;
         margin: 0;
+        letter-spacing: 0.2px;
     }
     .header-sub {
-        font-size: 14px;
-        color: #e0f2fe;
-        margin-top: 4px;
-    }
-    .kpi-card {
-        background: #ffffff;
-        border: 1px solid #bae6fd;
-        border-radius: 14px;
-        padding: 18px;
-        text-align: center;
-        box-shadow: 0 4px 12px rgba(2, 132, 199, 0.10);
-    }
-    .kpi-label {
         font-size: 13px;
-        color: #475569;
+        color: #D6ECFF;
+        margin-top: 5px;
+    }
+    .metric-card {
+        background-color: #FFFFFF;
+        border: 1px solid #D0E4F7;
+        border-radius: 8px;
+        padding: 16px 14px;
+        text-align: center;
+        box-shadow: 0 2px 6px rgba(15, 41, 66, 0.04);
+    }
+    .metric-label {
+        font-size: 11px;
         font-weight: 700;
+        color: #527191;
         text-transform: uppercase;
-        letter-spacing: 0.8px;
+        letter-spacing: 0.7px;
     }
-    .kpi-value {
-        font-size: 30px;
-        font-weight: 800;
-        color: #0284c7;
-        margin: 6px 0;
-    }
-    .kpi-unit {
-        font-size: 12px;
-        color: #64748b;
-    }
-    .status-ok {
-        background: linear-gradient(90deg, #d1fae5, #a7f3d0);
-        border: 1px solid #10b981;
-        color: #065f46;
-        padding: 14px 20px;
-        border-radius: 12px;
+    .metric-value {
+        font-size: 26px;
         font-weight: 700;
-        font-size: 16px;
-        margin-bottom: 18px;
+        color: #0277BD;
+        margin: 6px 0 4px 0;
+    }
+    .metric-sub {
+        font-size: 11px;
+        color: #708BA6;
+    }
+    .section-heading {
+        font-size: 17px;
+        font-weight: 700;
+        color: #0F2942;
+        margin: 18px 0 10px 0;
+        padding-bottom: 6px;
+        border-bottom: 2px solid #D0E4F7;
+    }
+    .status-banner {
+        padding: 11px 18px;
+        border-radius: 7px;
+        font-weight: 600;
+        font-size: 14px;
+        margin-bottom: 16px;
+        border-left: 5px solid;
+    }
+    .status-normal {
+        background-color: #E8F5E9;
+        color: #1B5E20;
+        border-color: #2E7D32;
+    }
+    .status-warning {
+        background-color: #FFF8E1;
+        color: #E65100;
+        border-color: #EF6C00;
     }
     .status-fault {
-        background: linear-gradient(90deg, #fee2e2, #fecaca);
-        border: 1px solid #ef4444;
-        color: #991b1b;
-        padding: 14px 20px;
-        border-radius: 12px;
-        font-weight: 700;
-        font-size: 16px;
-        margin-bottom: 18px;
-    }
-    .status-wait {
-        background: linear-gradient(90deg, #dbeafe, #bfdbfe);
-        border: 1px solid #3b82f6;
-        color: #1e40af;
-        padding: 14px 20px;
-        border-radius: 12px;
-        font-weight: 700;
-        font-size: 16px;
-        margin-bottom: 18px;
+        background-color: #FFEBEE;
+        color: #B71C1C;
+        border-color: #C62828;
     }
 </style>
 """, unsafe_allow_html=True)
 
-# Sidebar Controls (Delay & Graph Points)
-with st.sidebar:
-    st.header("⚙️ Dashboard Controls")
-    refresh_sec = st.slider("Data Refresh Delay (Seconds)", min_value=3, max_value=15, value=5, step=1)
-    max_points = st.slider("Graph History Points", min_value=10, max_value=40, value=15, step=5)
-    if st.button("🗑️ Clear Graph History"):
-        st.session_state.history = pd.DataFrame(
-            columns=["Time", "Voltage (V)", "Current (A)", "Temperature (°C)", "Vibration", "Fan", "Status"]
-        )
-    st.markdown("---")
-    st.caption("Hardware: STM32F103C8T6 + ESP-01")
-    st.caption("Sensors: ZMPT101B, ACS712, LM35, SW-420")
-
-# Auto-refresh with selected delay (Default: 5000 ms = 5 seconds)
-st_autorefresh(interval=refresh_sec * 1000, key="motor_refresh")
-
-# Firebase Realtime Database URL
+# Firebase Realtime Database Endpoint
 FIREBASE_URL = "https://stm32-based-industrial-motor-default-rtdb.firebaseio.com/motor_monitor/live.json"
 
-# Header Banner
-st.markdown(f"""
+# Session State for Telemetry History
+if "history" not in st.session_state:
+    st.session_state.history = pd.DataFrame(
+        columns=["Time", "Voltage", "Current", "Temperature"]
+    )
+
+# Sidebar Controls (No Emojis)
+with st.sidebar:
+    st.markdown("### System Controls")
+    refresh_rate = st.slider("Polling Interval (sec)", min_value=2, max_value=15, value=5)
+    max_points = st.slider("Trend Window (samples)", min_value=10, max_value=50, value=20)
+    if st.button("Reset Trend Log", use_container_width=True):
+        st.session_state.history = pd.DataFrame(
+            columns=["Time", "Voltage", "Current", "Temperature"]
+        )
+    st.markdown("---")
+    st.caption("Controller: STM32F103C8T6 + ESP-01")
+    st.caption("Sensors: ZMPT101B, ACS712, LM35, SW-420")
+
+# Top Header Banner
+st.markdown("""
 <div class="header-box">
-    <div class="header-title">⚡ STM32 Industrial AC Motor Predictive Maintenance</div>
-    <div class="header-sub">Real-Time Edge Telemetry & Fault Diagnosis System • Refresh Interval: {refresh_sec}s</div>
+    <div class="header-title">STM32 Industrial AC Motor Predictive Maintenance</div>
+    <div class="header-sub">Condition Monitoring &amp; Fault Diagnosis System | Refresh Interval: """ + str(refresh_rate) + """s</div>
 </div>
 """, unsafe_allow_html=True)
 
-# Session State for Live Graphs
-if "history" not in st.session_state:
-    st.session_state.history = pd.DataFrame(
-        columns=["Time", "Voltage (V)", "Current (A)", "Temperature (°C)", "Vibration", "Fan", "Status"]
-    )
-
 # Fetch Live Data from Firebase
-data = None
-try:
-    response = requests.get(FIREBASE_URL, timeout=5)
-    raw = response.json()
-    if isinstance(raw, dict) and "error" not in raw:
-        data = raw
-except Exception:
-    data = None
+def get_live_data():
+    try:
+        res = requests.get(FIREBASE_URL, timeout=4)
+        if res.status_code == 200 and res.json() is not None:
+            return res.json(), True
+    except Exception:
+        pass
+    return {
+        "voltage": 0.0,
+        "current": 0.0,
+        "temperature": 0.0,
+        "vibration": "NORMAL",
+        "fan": "OFF",
+        "status": "STANDBY"
+    }, False
 
-if data:
-    voltage = float(data.get("voltage", 0.0))
-    current = float(data.get("current", 0.0))
-    temp = float(data.get("temperature", 0.0))
-    vib = int(data.get("vibration", 0))
-    fan = str(data.get("fan", "OFF"))
-    status = str(data.get("status", "NORMAL"))
-    live_badge = "🟢 LIVE TELEMETRY CONNECTED"
-else:
-    voltage, current, temp, vib, fan, status = 0.0, 0.0, 0.0, 0, "OFF", "WAITING"
-    live_badge = "🟡 STANDBY MODE (Waiting for STM32 + ESP-01)"
+data, connected = get_live_data()
 
-# Calculate Motor Health Score (%)
-health_score = 100
-if status == "WAITING":
-    health_score = 0
-else:
-    if voltage > 250 or (0 < voltage < 180): health_score -= 30
-    if current > 4.0: health_score -= 30
-    if temp >= 45.0: health_score -= 20
-    if vib == 1: health_score -= 20
-    health_score = max(0, health_score)
+voltage = float(data.get("voltage", 0.0))
+current = float(data.get("current", 0.0))
+temperature = float(data.get("temperature", 0.0))
+vibration = str(data.get("vibration", "NORMAL")).upper()
+fan_status = str(data.get("fan", "OFF")).upper()
+motor_status = str(data.get("status", "NORMAL")).upper()
+
+# Calculate Health Score (0 - 100%)
+health = 100
+if voltage > 0 and (voltage < 200 or voltage > 250):
+    health -= 25
+if current > 4.0:
+    health -= 30
+if temperature > 45.0:
+    health -= 25
+if vibration in ["HIGH", "DETECTED", "1", "TRUE"]:
+    health -= 25
+health = max(0, health)
 
 # Status Banner
-if status == "NORMAL":
-    st.markdown(f'<div class="status-ok">✅ MOTOR STATUS: {status} &nbsp;|&nbsp; {live_badge} &nbsp;|&nbsp; Cooling Fan: {fan}</div>', unsafe_allow_html=True)
-elif status == "WAITING":
-    st.markdown(f'<div class="status-wait">🔌 MOTOR STATUS: {status} &nbsp;|&nbsp; {live_badge}</div>', unsafe_allow_html=True)
+if not connected:
+    st.markdown(
+        '<div class="status-banner status-warning">CONNECTION: STANDBY | Waiting for telemetry packet from STM32 + ESP-01</div>',
+        unsafe_allow_html=True
+    )
+elif motor_status in ["FAULT", "OVERLOAD", "CRITICAL"] or health < 60:
+    st.markdown(
+        f'<div class="status-banner status-fault">MOTOR STATUS: {motor_status} | ABNORMAL CONDITION DETECTED (Health Index: {health}%)</div>',
+        unsafe_allow_html=True
+    )
 else:
-    st.markdown(f'<div class="status-fault">🚨 FAULT ALERT: {status} &nbsp;|&nbsp; {live_badge} &nbsp;|&nbsp; Cooling Fan: {fan}</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="status-banner status-normal">MOTOR STATUS: {motor_status} | LIVE TELEMETRY ACTIVE (Health Index: {health}%)</div>',
+        unsafe_allow_html=True
+    )
 
-# Top 6 Styled KPI Cards
+# KPI Cards Row
 c1, c2, c3, c4, c5, c6 = st.columns(6)
 with c1:
-    st.markdown(f'<div class="kpi-card"><div class="kpi-label">AC Voltage</div><div class="kpi-value">{voltage:.1f}</div><div class="kpi-unit">Volts (230V Nominal)</div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="metric-card"><div class="metric-label">AC Voltage</div><div class="metric-value">{voltage:.1f} V</div><div class="metric-sub">230V Nominal</div></div>', unsafe_allow_html=True)
 with c2:
-    st.markdown(f'<div class="kpi-card"><div class="kpi-label">Load Current</div><div class="kpi-value" style="color:#059669;">{current:.2f}</div><div class="kpi-unit">Amperes (Max 4.0A)</div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Load Current</div><div class="metric-value">{current:.2f} A</div><div class="metric-sub">4.0A Limit</div></div>', unsafe_allow_html=True)
 with c3:
-    st.markdown(f'<div class="kpi-card"><div class="kpi-label">Temperature</div><div class="kpi-value" style="color:#d97706;">{temp:.1f}°C</div><div class="kpi-unit">Fan Trigger: 45°C</div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Temperature</div><div class="metric-value">{temperature:.1f} °C</div><div class="metric-sub">Fan Trip: 45°C</div></div>', unsafe_allow_html=True)
 with c4:
-    vib_text = "HIGH" if vib == 1 else "NORMAL"
-    vib_color = "#dc2626" if vib == 1 else "#059669"
-    st.markdown(f'<div class="kpi-card"><div class="kpi-label">Vibration</div><div class="kpi-value" style="color:{vib_color};">{vib_text}</div><div class="kpi-unit">SW-420 Sensor</div></div>', unsafe_allow_html=True)
+    vib_color = "#C62828" if vibration in ["HIGH", "DETECTED", "1", "TRUE"] else "#2E7D32"
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Vibration</div><div class="metric-value" style="color:{vib_color}; font-size:21px;">{vibration}</div><div class="metric-sub">SW-420 Digital</div></div>', unsafe_allow_html=True)
 with c5:
-    fan_color = "#0284c7" if fan == "ON" else "#64748b"
-    st.markdown(f'<div class="kpi-card"><div class="kpi-label">Cooling Fan</div><div class="kpi-value" style="color:{fan_color};">{fan}</div><div class="kpi-unit">Relay Control</div></div>', unsafe_allow_html=True)
+    fan_color = "#0277BD" if fan_status == "ON" else "#607D8B"
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Cooling Fan</div><div class="metric-value" style="color:{fan_color}; font-size:21px;">{fan_status}</div><div class="metric-sub">Relay PB1</div></div>', unsafe_allow_html=True)
 with c6:
-    score_color = "#059669" if health_score >= 80 else ("#d97706" if health_score >= 50 else "#dc2626")
-    st.markdown(f'<div class="kpi-card"><div class="kpi-label">Health Index</div><div class="kpi-value" style="color:{score_color};">{health_score}%</div><div class="kpi-unit">AI Condition Score</div></div>', unsafe_allow_html=True)
+    hlth_color = "#2E7D32" if health >= 75 else ("#EF6C00" if health >= 50 else "#C62828")
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Health Index</div><div class="metric-value" style="color:{hlth_color};">{health}%</div><div class="metric-sub">Condition Score</div></div>', unsafe_allow_html=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+# Gauge Section
+st.markdown('<div class="section-heading">Parameter Gauges</div>', unsafe_allow_html=True)
+g1, g2, g3 = st.columns(3)
 
-# Gauge Meter Function (Light Blue Card Theme)
-def make_gauge(val, title, min_v, max_v, warn_v, crit_v, unit):
+def make_gauge(val, title, unit, min_v, max_v, warn_v, crit_v):
     fig = go.Figure(go.Indicator(
         mode="gauge+number",
         value=val,
-        number={'suffix': f" {unit}", 'font': {'color': '#0f172a', 'size': 26}},
-        title={'text': title, 'font': {'color': '#0c4a6e', 'size': 16}},
+        number={'suffix': f" {unit}", 'font': {'size': 24, 'color': '#0F2942'}},
+        title={'text': title, 'font': {'size': 15, 'color': '#335270'}},
         gauge={
-            'axis': {'range': [min_v, max_v], 'tickcolor': "#475569"},
-            'bar': {'color': "#0284c7"},
-            'bgcolor': "#f1f5f9",
+            'axis': {'range': [min_v, max_v], 'tickcolor': '#527191'},
+            'bar': {'color': '#0277BD'},
+            'bgcolor': '#E8F2FC',
+            'borderwidth': 1,
+            'bordercolor': '#C2DCF5',
             'steps': [
-                {'range': [min_v, warn_v], 'color': "rgba(16, 185, 129, 0.25)"},
-                {'range': [warn_v, crit_v], 'color': "rgba(245, 158, 11, 0.25)"},
-                {'range': [crit_v, max_v], 'color': "rgba(239, 68, 68, 0.25)"}
-            ],
+                {'range': [min_v, warn_v], 'color': '#D4EDDA'},
+                {'range': [warn_v, crit_v], 'color': '#FFF3CD'},
+                {'range': [crit_v, max_v], 'color': '#F8D7DA'}
+            ]
         }
     ))
     fig.update_layout(
-        paper_bgcolor="#ffffff",
-        font={'color': "#0f172a"},
-        height=240,
-        margin=dict(l=20, r=20, t=40, b=15)
+        height=230,
+        margin=dict(l=20, r=20, t=40, b=10),
+        paper_bgcolor="#FFFFFF",
+        font={'color': '#0F2942'}
     )
     return fig
 
-# Speedometer Gauges Row
-st.subheader("🎛️ Live Parameter Gauges")
-gm1, gm2, gm3 = st.columns(3)
-with gm1:
-    st.plotly_chart(make_gauge(voltage, "Supply Voltage", 0, 300, 240, 250, "V"), use_container_width=True)
-with gm2:
-    st.plotly_chart(make_gauge(current, "Motor Current", 0, 6, 3.2, 4.0, "A"), use_container_width=True)
-with gm3:
-    st.plotly_chart(make_gauge(temp, "Winding Temperature", 0, 100, 40, 45, "°C"), use_container_width=True)
-
-# Append Data to History
-now_str = datetime.now().strftime("%H:%M:%S")
-new_row = pd.DataFrame([{
-    "Time": now_str,
-    "Voltage (V)": voltage,
-    "Current (A)": current,
-    "Temperature (°C)": temp,
-    "Vibration": vib,
-    "Fan": fan,
-    "Status": status
-}])
-st.session_state.history = pd.concat([st.session_state.history, new_row], ignore_index=True).tail(max_points)
-df = st.session_state.history
-
-# Smooth Area Trend Charts
-st.subheader("📈 Real-Time Telemetry Trends")
-g1, g2 = st.columns(2)
 with g1:
-    fig_v = px.area(df, x="Time", y="Voltage (V)", title="AC Voltage Trend (V)", markers=True, color_discrete_sequence=["#0284c7"])
-    fig_v.update_layout(paper_bgcolor="#ffffff", plot_bgcolor="#f0f9ff", font_color="#0f172a", height=290)
-    st.plotly_chart(fig_v, use_container_width=True)
-
+    st.plotly_chart(make_gauge(voltage, "Supply Voltage", "V", 0, 300, 245, 260), use_container_width=True)
 with g2:
-    fig_c = px.area(df, x="Time", y="Current (A)", title="Motor Current Trend (A)", markers=True, color_discrete_sequence=["#059669"])
-    fig_c.update_layout(paper_bgcolor="#ffffff", plot_bgcolor="#f0f9ff", font_color="#0f172a", height=290)
-    st.plotly_chart(fig_c, use_container_width=True)
-
-g3, g4 = st.columns(2)
+    st.plotly_chart(make_gauge(current, "Motor Current", "A", 0, 6, 3.5, 4.5), use_container_width=True)
 with g3:
-    fig_t = px.area(df, x="Time", y="Temperature (°C)", title="Temperature Trend (°C)", markers=True, color_discrete_sequence=["#d97706"])
-    fig_t.update_layout(paper_bgcolor="#ffffff", plot_bgcolor="#f0f9ff", font_color="#0f172a", height=290)
-    st.plotly_chart(fig_t, use_container_width=True)
+    st.plotly_chart(make_gauge(temperature, "Winding Temperature", "°C", 0, 100, 45, 65), use_container_width=True)
 
-with g4:
-    fig_vib = px.bar(df, x="Time", y="Vibration", title="Vibration Spike Monitor (0 = Safe, 1 = Fault)", color_discrete_sequence=["#dc2626"])
-    fig_vib.update_layout(paper_bgcolor="#ffffff", plot_bgcolor="#f0f9ff", font_color="#0f172a", height=290)
-    st.plotly_chart(fig_vib, use_container_width=True)
+# Append History if Connected
+if connected:
+    now_str = datetime.now().strftime("%H:%M:%S")
+    new_row = pd.DataFrame([{
+        "Time": now_str,
+        "Voltage": voltage,
+        "Current": current,
+        "Temperature": temperature
+    }])
+    st.session_state.history = pd.concat([st.session_state.history, new_row], ignore_index=True).tail(max_points)
 
-# Telemetry Log Table
-st.subheader("📋 Recent Sensor Log")
-st.dataframe(df.iloc[::-1], use_container_width=True, height=220)
+# Real-Time Trend Chart
+st.markdown('<div class="section-heading">Telemetry Trend Log</div>', unsafe_allow_html=True)
+if len(st.session_state.history) > 1:
+    df = st.session_state.history
+    t1, t2 = st.columns(2)
+    with t1:
+        fig_v = go.Figure()
+        fig_v.add_trace(go.Scatter(x=df["Time"], y=df["Voltage"], mode="lines+markers", name="Voltage (V)", line=dict(color="#0277BD", width=2.5)))
+        fig_v.update_layout(title="AC Voltage Trend (V)", height=250, margin=dict(l=20, r=20, t=35, b=20), paper_bgcolor="#FFFFFF", plot_bgcolor="#F7FBFF")
+        st.plotly_chart(fig_v, use_container_width=True)
+    with t2:
+        fig_ct = go.Figure()
+        fig_ct.add_trace(go.Scatter(x=df["Time"], y=df["Current"], mode="lines+markers", name="Current (A)", line=dict(color="#00838F", width=2.5)))
+        fig_ct.add_trace(go.Scatter(x=df["Time"], y=df["Temperature"], mode="lines+markers", name="Temp (°C)", line=dict(color="#D84315", width=2.5)))
+        fig_ct.update_layout(title="Current (A) & Temperature (°C) Trend", height=250, margin=dict(l=20, r=20, t=35, b=20), paper_bgcolor="#FFFFFF", plot_bgcolor="#F7FBFF")
+        st.plotly_chart(fig_ct, use_container_width=True)
+else:
+    st.info("Collecting telemetry samples for trend plot...")
+
+# Auto-refresh loop
+time.sleep(refresh_rate)
+st.rerun()
