@@ -106,31 +106,9 @@ st.markdown("""
 FIREBASE_URL = "https://stm32-based-industrial-motor-default-rtdb.firebaseio.com/motor_monitor/live.json"
 
 # Session State for Telemetry History
+LOG_COLUMNS = ["Timestamp", "Voltage_V", "Current_A", "Temperature_C", "Vibration", "Cooling_Fan", "Status"]
 if "history" not in st.session_state:
-    st.session_state.history = pd.DataFrame(
-        columns=["Time", "Voltage", "Current", "Temperature"]
-    )
-
-# Sidebar Controls (No Emojis)
-with st.sidebar:
-    st.markdown("### System Controls")
-    refresh_rate = st.slider("Polling Interval (sec)", min_value=2, max_value=15, value=5)
-    max_points = st.slider("Trend Window (samples)", min_value=10, max_value=50, value=20)
-    if st.button("Reset Trend Log", use_container_width=True):
-        st.session_state.history = pd.DataFrame(
-            columns=["Time", "Voltage", "Current", "Temperature"]
-        )
-    st.markdown("---")
-    st.caption("Controller: STM32F103C8T6 + ESP-01")
-    st.caption("Sensors: ZMPT101B, ACS712, LM35, SW-420")
-
-# Top Header Banner
-st.markdown("""
-<div class="header-box">
-    <div class="header-title">STM32 Industrial AC Motor Predictive Maintenance</div>
-    <div class="header-sub">Condition Monitoring &amp; Fault Diagnosis System | Refresh Interval: """ + str(refresh_rate) + """s</div>
-</div>
-""", unsafe_allow_html=True)
+    st.session_state.history = pd.DataFrame(columns=LOG_COLUMNS)
 
 # Fetch Live Data from Firebase
 def get_live_data():
@@ -157,6 +135,43 @@ temperature = float(data.get("temperature", 0.0))
 vibration = str(data.get("vibration", "NORMAL")).upper()
 fan_status = str(data.get("fan", "OFF")).upper()
 motor_status = str(data.get("status", "NORMAL")).upper()
+
+# Sidebar Controls & CSV Download
+with st.sidebar:
+    st.markdown("### System Controls")
+    refresh_rate = st.slider("Polling Interval (sec)", min_value=2, max_value=15, value=5)
+    max_points = st.slider("Graph Window (samples)", min_value=10, max_value=100, value=25)
+
+    if st.button("Reset Trend Log", use_container_width=True):
+        st.session_state.history = pd.DataFrame(columns=LOG_COLUMNS)
+
+    st.markdown("---")
+    st.markdown("### Data Export")
+    if not st.session_state.history.empty:
+        csv_bytes = st.session_state.history.to_csv(index=False).encode("utf-8")
+        file_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.download_button(
+            label="Download Telemetry CSV",
+            data=csv_bytes,
+            file_name=f"stm32_motor_log_{file_stamp}.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+        st.caption(f"Logged Records: {len(st.session_state.history)}")
+    else:
+        st.caption("Waiting for telemetry samples to enable CSV export.")
+
+    st.markdown("---")
+    st.caption("Controller: STM32F103C8T6 + ESP-01")
+    st.caption("Sensors: ZMPT101B, ACS712, LM35, SW-420")
+
+# Top Header Banner
+st.markdown("""
+<div class="header-box">
+    <div class="header-title">STM32 Industrial AC Motor Predictive Maintenance</div>
+    <div class="header-sub">Condition Monitoring &amp; Fault Diagnosis System | Refresh Interval: """ + str(refresh_rate) + """s</div>
+</div>
+""", unsafe_allow_html=True)
 
 # Calculate Health Score (0 - 100%)
 health = 100
@@ -245,31 +260,67 @@ with g3:
 
 # Append History if Connected
 if connected:
-    now_str = datetime.now().strftime("%H:%M:%S")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     new_row = pd.DataFrame([{
-        "Time": now_str,
-        "Voltage": voltage,
-        "Current": current,
-        "Temperature": temperature
+        "Timestamp": now_str,
+        "Voltage_V": round(voltage, 2),
+        "Current_A": round(current, 2),
+        "Temperature_C": round(temperature, 2),
+        "Vibration": vibration,
+        "Cooling_Fan": fan_status,
+        "Status": motor_status
     }])
-    st.session_state.history = pd.concat([st.session_state.history, new_row], ignore_index=True).tail(max_points)
+    st.session_state.history = pd.concat([st.session_state.history, new_row], ignore_index=True).tail(500)
 
-# Real-Time Trend Chart
+# 3 Separate Trend Charts
 st.markdown('<div class="section-heading">Telemetry Trend Log</div>', unsafe_allow_html=True)
 if len(st.session_state.history) > 1:
-    df = st.session_state.history
-    t1, t2 = st.columns(2)
+    df_plot = st.session_state.history.tail(max_points).copy()
+    df_plot["ShortTime"] = df_plot["Timestamp"].str.slice(11, 19)
+
+    def make_line_chart(x_vals, y_vals, title, y_label, line_color):
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=x_vals,
+            y=y_vals,
+            mode="lines+markers",
+            line=dict(color=line_color, width=2.5),
+            marker=dict(size=6)
+        ))
+        fig.update_layout(
+            title=dict(text=title, font=dict(size=14, color="#0F2942")),
+            yaxis_title=y_label,
+            height=240,
+            margin=dict(l=20, r=20, t=38, b=20),
+            paper_bgcolor="#FFFFFF",
+            plot_bgcolor="#F7FBFF",
+            font=dict(color="#0F2942")
+        )
+        return fig
+
+    t1, t2, t3 = st.columns(3)
     with t1:
-        fig_v = go.Figure()
-        fig_v.add_trace(go.Scatter(x=df["Time"], y=df["Voltage"], mode="lines+markers", name="Voltage (V)", line=dict(color="#0277BD", width=2.5)))
-        fig_v.update_layout(title="AC Voltage Trend (V)", height=250, margin=dict(l=20, r=20, t=35, b=20), paper_bgcolor="#FFFFFF", plot_bgcolor="#F7FBFF")
-        st.plotly_chart(fig_v, use_container_width=True)
+        st.plotly_chart(make_line_chart(df_plot["ShortTime"], df_plot["Voltage_V"], "AC Voltage Trend", "Volts (V)", "#0277BD"), use_container_width=True)
     with t2:
-        fig_ct = go.Figure()
-        fig_ct.add_trace(go.Scatter(x=df["Time"], y=df["Current"], mode="lines+markers", name="Current (A)", line=dict(color="#00838F", width=2.5)))
-        fig_ct.add_trace(go.Scatter(x=df["Time"], y=df["Temperature"], mode="lines+markers", name="Temp (°C)", line=dict(color="#D84315", width=2.5)))
-        fig_ct.update_layout(title="Current (A) & Temperature (°C) Trend", height=250, margin=dict(l=20, r=20, t=35, b=20), paper_bgcolor="#FFFFFF", plot_bgcolor="#F7FBFF")
-        st.plotly_chart(fig_ct, use_container_width=True)
+        st.plotly_chart(make_line_chart(df_plot["ShortTime"], df_plot["Current_A"], "Motor Current Trend", "Current (A)", "#00838F"), use_container_width=True)
+    with t3:
+        st.plotly_chart(make_line_chart(df_plot["ShortTime"], df_plot["Temperature_C"], "Winding Temperature Trend", "Temp (°C)", "#D84315"), use_container_width=True)
+
+    # Recent Telemetry Data Log & Export Section
+    st.markdown('<div class="section-heading">Recorded Telemetry Log</div>', unsafe_allow_html=True)
+    col_tbl, col_btn = st.columns([4, 1])
+    with col_tbl:
+        st.dataframe(st.session_state.history.tail(10).iloc[::-1], use_container_width=True, hide_index=True)
+    with col_btn:
+        csv_main = st.session_state.history.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="Export CSV File",
+            data=csv_main,
+            file_name=f"stm32_motor_telemetry_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+        st.caption(f"Total Samples: {len(st.session_state.history)}")
 else:
     st.info("Collecting telemetry samples for trend plot...")
 
