@@ -1,10 +1,12 @@
 import streamlit as st
 import requests
 import pandas as pd
+import numpy as np
 import plotly.graph_objects as go
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
+from sklearn.ensemble import RandomForestClassifier
 
 # Indian Standard Time (IST)
 IST = ZoneInfo("Asia/Kolkata")
@@ -63,7 +65,7 @@ st.markdown("""
         letter-spacing: 0.7px;
     }
     .metric-value {
-        font-size: 26px;
+        font-size: 24px;
         font-weight: 700;
         color: #0277BD;
         margin: 6px 0 4px 0;
@@ -106,6 +108,49 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# ---------------------------------------------------------
+# ML Model Setup (Random Forest Classifier) - Cached
+# ---------------------------------------------------------
+@st.cache_resource
+def load_ml_model():
+    rng = np.random.default_rng(42)
+    rows = []
+    # Normal Operation
+    for _ in range(180):
+        rows.append([rng.uniform(210, 245), rng.uniform(0.3, 3.2), rng.uniform(26, 42), 0, "NORMAL"])
+    # Under Voltage
+    for _ in range(100):
+        rows.append([rng.uniform(60, 198), rng.uniform(0.2, 3.5), rng.uniform(26, 44), 0, "UNDER_VOLT"])
+    # Over Voltage
+    for _ in range(100):
+        rows.append([rng.uniform(252, 290), rng.uniform(0.5, 3.8), rng.uniform(28, 44), 0, "OVER_VOLT"])
+    # Overload Current
+    for _ in range(100):
+        rows.append([rng.uniform(205, 245), rng.uniform(4.1, 6.2), rng.uniform(35, 50), 0, "OVERLOAD"])
+    # High Winding Temperature
+    for _ in range(100):
+        rows.append([rng.uniform(205, 245), rng.uniform(1.0, 3.8), rng.uniform(46, 85), 0, "OVER_TEMP"])
+    # Abnormal Vibration
+    for _ in range(100):
+        rows.append([rng.uniform(205, 245), rng.uniform(0.5, 3.6), rng.uniform(28, 44), 1, "VIBRATION_FAULT"])
+    # Combined / Multi-Fault
+    for _ in range(120):
+        v = rng.choice([rng.uniform(60, 190), rng.uniform(255, 290)])
+        c = rng.uniform(3.8, 6.0)
+        t = rng.uniform(46, 85)
+        vib = 1
+        rows.append([v, c, t, vib, "CRITICAL_MULTI_FAULT"])
+
+    df_train = pd.DataFrame(rows, columns=["Voltage_V", "Current_A", "Temperature_C", "Vibration_State", "Label"])
+    X = df_train[["Voltage_V", "Current_A", "Temperature_C", "Vibration_State"]]
+    y = df_train["Label"]
+
+    model = RandomForestClassifier(n_estimators=80, max_depth=8, random_state=42)
+    model.fit(X, y)
+    return model
+
+ml_model = load_ml_model()
+
 # Firebase Realtime Database Endpoint
 FIREBASE_URL = "https://stm32-based-industrial-motor-default-rtdb.firebaseio.com/motor_monitor/live.json"
 
@@ -118,7 +163,9 @@ LOG_COLUMNS = [
     "Vibration",
     "Vibration_State",
     "Cooling_Fan",
-    "Status"
+    "Rule_Status",
+    "ML_Prediction",
+    "ML_Confidence_%"
 ]
 if "history" not in st.session_state:
     st.session_state.history = pd.DataFrame(columns=LOG_COLUMNS)
@@ -152,6 +199,23 @@ vibration_num = 1 if is_vib_high else 0
 fan_status = str(data.get("fan", "OFF")).upper()
 motor_status = str(data.get("status", "NORMAL")).upper()
 
+# Run ML Inference on Live Telemetry
+if connected:
+    live_features = pd.DataFrame(
+        [[voltage, current, temperature, vibration_num]],
+        columns=["Voltage_V", "Current_A", "Temperature_C", "Vibration_State"]
+    )
+    ml_probs = ml_model.predict_proba(live_features)[0]
+    ml_classes = ml_model.classes_
+    best_idx = int(np.argmax(ml_probs))
+    ml_pred = str(ml_classes[best_idx])
+    ml_conf = float(ml_probs[best_idx] * 100.0)
+else:
+    ml_probs = np.zeros(len(ml_model.classes_))
+    ml_classes = ml_model.classes_
+    ml_pred = "STANDBY"
+    ml_conf = 0.0
+
 # Sidebar Controls & CSV Download
 with st.sidebar:
     st.markdown("### System Controls")
@@ -180,12 +244,13 @@ with st.sidebar:
     st.markdown("---")
     st.caption("Controller: STM32F103C8T6 + ESP-01")
     st.caption("Sensors: ZMPT101B, ACS712, LM35, SW-420")
+    st.caption("ML Model: Random Forest (Cloud)")
 
 # Top Header Banner
-st.markdown("""
+st.markdown(f"""
 <div class="header-box">
     <div class="header-title">STM32 Industrial AC Motor Predictive Maintenance</div>
-    <div class="header-sub">Condition Monitoring &amp; Fault Diagnosis System | Refresh Interval: """ + str(refresh_rate) + """s (IST)</div>
+    <div class="header-sub">Condition Monitoring, ML Fault Diagnosis &amp; Telemetry | Refresh Interval: {refresh_rate}s (IST)</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -207,14 +272,14 @@ if not connected:
         '<div class="status-banner status-warning">CONNECTION: STANDBY | Waiting for telemetry packet from STM32 + ESP-01</div>',
         unsafe_allow_html=True
     )
-elif motor_status in ["FAULT", "OVERLOAD", "CRITICAL"] or health < 60:
+elif motor_status in ["FAULT", "OVERLOAD", "CRITICAL"] or health < 60 or ml_pred != "NORMAL":
     st.markdown(
-        f'<div class="status-banner status-fault">MOTOR STATUS: {motor_status} | ABNORMAL CONDITION DETECTED (Health Index: {health}%)</div>',
+        f'<div class="status-banner status-fault">RULE STATUS: {motor_status} | ML PREDICTION: {ml_pred} ({ml_conf:.1f}% conf.) | Health Index: {health}%</div>',
         unsafe_allow_html=True
     )
 else:
     st.markdown(
-        f'<div class="status-banner status-normal">MOTOR STATUS: {motor_status} | LIVE TELEMETRY ACTIVE (Health Index: {health}%)</div>',
+        f'<div class="status-banner status-normal">RULE STATUS: {motor_status} | ML PREDICTION: {ml_pred} ({ml_conf:.1f}% conf.) | Health Index: {health}%</div>',
         unsafe_allow_html=True
     )
 
@@ -228,10 +293,10 @@ with c3:
     st.markdown(f'<div class="metric-card"><div class="metric-label">Temperature</div><div class="metric-value">{temperature:.1f} °C</div><div class="metric-sub">Fan Trip: 45°C</div></div>', unsafe_allow_html=True)
 with c4:
     vib_color = "#C62828" if is_vib_high else "#2E7D32"
-    st.markdown(f'<div class="metric-card"><div class="metric-label">Vibration</div><div class="metric-value" style="color:{vib_color}; font-size:21px;">{vibration_label}</div><div class="metric-sub">SW-420 Digital</div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Vibration</div><div class="metric-value" style="color:{vib_color}; font-size:20px;">{vibration_label}</div><div class="metric-sub">SW-420 Digital</div></div>', unsafe_allow_html=True)
 with c5:
     fan_color = "#0277BD" if fan_status == "ON" else "#607D8B"
-    st.markdown(f'<div class="metric-card"><div class="metric-label">Cooling Fan</div><div class="metric-value" style="color:{fan_color}; font-size:21px;">{fan_status}</div><div class="metric-sub">Relay PB1</div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="metric-card"><div class="metric-label">Cooling Fan</div><div class="metric-value" style="color:{fan_color}; font-size:20px;">{fan_status}</div><div class="metric-sub">Relay PB1</div></div>', unsafe_allow_html=True)
 with c6:
     hlth_color = "#2E7D32" if health >= 75 else ("#EF6C00" if health >= 50 else "#C62828")
     st.markdown(f'<div class="metric-card"><div class="metric-label">Health Index</div><div class="metric-value" style="color:{hlth_color};">{health}%</div><div class="metric-sub">Condition Score</div></div>', unsafe_allow_html=True)
@@ -274,6 +339,48 @@ with g2:
 with g3:
     st.plotly_chart(make_gauge(temperature, "Winding Temperature", "°C", 0, 100, 45, 65), use_container_width=True)
 
+# ML Fault Diagnosis Section
+st.markdown('<div class="section-heading">Machine Learning Fault Diagnosis (Random Forest)</div>', unsafe_allow_html=True)
+ml_c1, ml_c2 = st.columns([1, 2])
+with ml_c1:
+    pred_color = "#2E7D32" if ml_pred == "NORMAL" else ("#607D8B" if ml_pred == "STANDBY" else "#C62828")
+    st.markdown(f"""
+    <div class="metric-card" style="text-align:left; padding:20px;">
+        <div class="metric-label">Predicted Condition</div>
+        <div class="metric-value" style="color:{pred_color}; font-size:22px; margin:8px 0;">{ml_pred}</div>
+        <div class="metric-sub">Confidence Score: <strong>{ml_conf:.1f}%</strong></div>
+        <hr style="border:0; border-top:1px solid #D0E4F7; margin:12px 0;">
+        <div style="font-size:12px; color:#527191;">
+            Model: RandomForestClassifier (80 trees)<br>
+            Inputs: Voltage, Current, Temp, Vibration
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with ml_c2:
+    prob_df = pd.DataFrame({
+        "Condition": ml_classes,
+        "Probability": np.round(ml_probs * 100.0, 1)
+    }).sort_values("Probability", ascending=True)
+    fig_ml = go.Figure(go.Bar(
+        x=prob_df["Probability"],
+        y=prob_df["Condition"],
+        orientation="h",
+        marker_color=["#C62828" if c == ml_pred and c != "NORMAL" else ("#2E7D32" if c == ml_pred else "#90CAF9") for c in prob_df["Condition"]],
+        text=[f"{p:.1f}%" for p in prob_df["Probability"]],
+        textposition="outside"
+    ))
+    fig_ml.update_layout(
+        title=dict(text="Class Probability Distribution (%)", font=dict(size=14, color="#0F2942")),
+        xaxis=dict(range=[0, 115], title="Probability (%)"),
+        height=230,
+        margin=dict(l=20, r=30, t=35, b=20),
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#F7FBFF",
+        font=dict(color="#0F2942")
+    )
+    st.plotly_chart(fig_ml, use_container_width=True)
+
 # Append History if Connected (Using IST Timezone)
 if connected:
     now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
@@ -285,7 +392,9 @@ if connected:
         "Vibration": vibration_label,
         "Vibration_State": vibration_num,
         "Cooling_Fan": fan_status,
-        "Status": motor_status
+        "Rule_Status": motor_status,
+        "ML_Prediction": ml_pred,
+        "ML_Confidence_%": round(ml_conf, 1)
     }])
     st.session_state.history = pd.concat([st.session_state.history, new_row], ignore_index=True).tail(500)
 
@@ -354,7 +463,7 @@ if len(st.session_state.history) > 1:
     st.markdown('<div class="section-heading">Recorded Telemetry Log</div>', unsafe_allow_html=True)
     col_tbl, col_btn = st.columns([4, 1])
     with col_tbl:
-        display_cols = ["Timestamp", "Voltage_V", "Current_A", "Temperature_C", "Vibration", "Cooling_Fan", "Status"]
+        display_cols = ["Timestamp", "Voltage_V", "Current_A", "Temperature_C", "Vibration", "Cooling_Fan", "Rule_Status", "ML_Prediction", "ML_Confidence_%"]
         st.dataframe(st.session_state.history[display_cols].tail(10).iloc[::-1], use_container_width=True, hide_index=True)
     with col_btn:
         csv_main = st.session_state.history.to_csv(index=False).encode("utf-8")
