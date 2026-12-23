@@ -229,7 +229,7 @@ with st.sidebar:
     st.markdown("### Data Export")
     if not st.session_state.history.empty:
         csv_bytes = st.session_state.history.to_csv(index=False).encode("utf-8")
-        file_stamp = datetime.now(IST).strftime("%Y%m%d_%H%M%S")
+        file_stamp = datetime.now(IST).strftime("%Y%m%d_%I%M%S_%p")
         st.download_button(
             label="Download Telemetry CSV",
             data=csv_bytes,
@@ -381,9 +381,9 @@ with ml_c2:
     )
     st.plotly_chart(fig_ml, use_container_width=True)
 
-# Append History if Connected (Using IST Timezone)
+# Append History if Connected (12-hour IST AM/PM Format)
 if connected:
-    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %I:%M:%S %p")
     new_row = pd.DataFrame([{
         "Timestamp": now_str,
         "Voltage_V": round(voltage, 2),
@@ -402,7 +402,7 @@ if connected:
 st.markdown('<div class="section-heading">Telemetry Trend Log</div>', unsafe_allow_html=True)
 if len(st.session_state.history) > 1:
     df_plot = st.session_state.history.tail(max_points).copy()
-    df_plot["ShortTime"] = df_plot["Timestamp"].str.slice(11, 19)
+    df_plot["ShortTime"] = df_plot["Timestamp"].str.slice(11)
 
     def make_line_chart(x_vals, y_vals, title, y_label, line_color):
         fig = go.Figure()
@@ -470,7 +470,7 @@ if len(st.session_state.history) > 1:
         st.download_button(
             label="Export CSV File",
             data=csv_main,
-            file_name=f"stm32_motor_telemetry_{datetime.now(IST).strftime('%Y%m%d_%H%M%S')}.csv",
+            file_name=f"stm32_motor_telemetry_{datetime.now(IST).strftime('%Y%m%d_%I%M%S_%p')}.csv",
             mime="text/csv",
             use_container_width=True
         )
